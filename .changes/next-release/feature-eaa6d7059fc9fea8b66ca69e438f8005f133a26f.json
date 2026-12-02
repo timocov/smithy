@@ -1,0 +1,5 @@
+{
+  "type": "feature",
+  "description": "Added `Schema.Builder#applyRecursively` to update every schema nested in a schema builder, and `Schema#hasKeyword` to check if a schema sets a JSON Schema keyword.",
+  "pull_requests": []
+}

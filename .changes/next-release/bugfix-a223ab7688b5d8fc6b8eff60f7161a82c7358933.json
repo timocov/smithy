@@ -1,0 +1,5 @@
+{
+  "type": "bugfix",
+  "description": "Fixed `disableFeatures` and the removal of keywords unsupported by OpenAPI 3.0 to also remove keywords from nested schemas, such as properties, list items, and `allOf` members.",
+  "pull_requests": []
+}

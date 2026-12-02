@@ -14,6 +14,8 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 import software.amazon.smithy.jsonschema.JsonSchemaConfig;
 import software.amazon.smithy.jsonschema.JsonSchemaConverter;
+import software.amazon.smithy.jsonschema.JsonSchemaMapper;
+import software.amazon.smithy.jsonschema.JsonSchemaMapperContext;
 import software.amazon.smithy.jsonschema.Schema;
 import software.amazon.smithy.jsonschema.SchemaDocument;
 import software.amazon.smithy.model.Model;
@@ -36,6 +38,7 @@ import software.amazon.smithy.model.traits.ExternalDocumentationTrait;
 import software.amazon.smithy.model.traits.SensitiveTrait;
 import software.amazon.smithy.model.traits.TraitDefinition;
 import software.amazon.smithy.openapi.OpenApiConfig;
+import software.amazon.smithy.openapi.OpenApiVersion;
 import software.amazon.smithy.openapi.traits.SpecificationExtensionTrait;
 import software.amazon.smithy.utils.ListUtils;
 
@@ -55,6 +58,35 @@ public class OpenApiJsonSchemaMapperTest {
                 .convert();
 
         assertTrue(document.toNode().expectObjectNode().getMember("components").isPresent());
+    }
+
+    @Test
+    public void removesUnsupportedKeywordsFromNestedSchemas() {
+        StructureShape shape = StructureShape.builder().id("a.b#C").build();
+        Model model = Model.builder().addShape(shape).build();
+        OpenApiConfig config = new OpenApiConfig();
+        config.setVersion(OpenApiVersion.VERSION_3_0_2);
+        JsonSchemaMapper nestedMapper = new JsonSchemaMapper() {
+            @Override
+            public Schema.Builder updateSchema(JsonSchemaMapperContext context, Schema.Builder builder) {
+                return builder.putProperty("map",
+                        Schema.builder()
+                                .type("object")
+                                .propertyNames(Schema.builder().pattern("^[a-z]+$").build())
+                                .build());
+            }
+        };
+        Schema schema = JsonSchemaConverter.builder()
+                .addMapper(nestedMapper)
+                .addMapper(new OpenApiJsonSchemaMapper())
+                .config(config)
+                .model(model)
+                .build()
+                .convertShape(shape)
+                .getRootSchema();
+
+        // OpenAPI 3.0.2 doesn't support "propertyNames".
+        Node.assertEquals(schema.getProperty("map").get().toNode(), Node.parse("{\"type\": \"object\"}"));
     }
 
     @Test

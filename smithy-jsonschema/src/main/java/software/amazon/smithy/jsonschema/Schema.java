@@ -9,9 +9,11 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.ListIterator;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.function.UnaryOperator;
 import java.util.logging.Logger;
 import software.amazon.smithy.model.node.ArrayNode;
 import software.amazon.smithy.model.node.BooleanNode;
@@ -331,6 +333,101 @@ public final class Schema implements ToNode, ToSmithyBuilder<Schema> {
         return extensions;
     }
 
+    /**
+     * Checks if the schema sets a JSON Schema keyword, such as "propertyNames".
+     *
+     * <p>Boolean schemas don't set any keywords, and extensions aren't
+     * keywords. Keywords that aren't known return false.
+     *
+     * @param keyword Keyword to check.
+     * @return Returns true if the schema sets the keyword.
+     */
+    public boolean hasKeyword(String keyword) {
+        if (trivial != null) {
+            return false;
+        }
+        switch (keyword) {
+            case "$ref":
+                return ref != null;
+            case "type":
+                return type != null;
+            case "const":
+                return constValue != null;
+            case "default":
+                return defaultValue != null;
+            case "enum":
+                return !enumValues.isEmpty() || !intEnumValues.isEmpty();
+            case "multipleOf":
+                return multipleOf != null;
+            case "maximum":
+                return maximum != null;
+            case "exclusiveMaximum":
+                return exclusiveMaximum != null;
+            case "minimum":
+                return minimum != null;
+            case "exclusiveMinimum":
+                return exclusiveMinimum != null;
+            case "maxLength":
+                return maxLength != null;
+            case "minLength":
+                return minLength != null;
+            case "pattern":
+                return pattern != null;
+            case "items":
+                return items != null;
+            case "maxItems":
+                return maxItems != null;
+            case "minItems":
+                return minItems != null;
+            case "uniqueItems":
+                return uniqueItems;
+            case "properties":
+                return !properties.isEmpty();
+            case "additionalProperties":
+                return additionalProperties != null;
+            case "required":
+                return !required.isEmpty();
+            case "maxProperties":
+                return maxProperties != null;
+            case "minProperties":
+                return minProperties != null;
+            case "propertyNames":
+                return propertyNames != null;
+            case "patternProperties":
+                return !patternProperties.isEmpty();
+            case "allOf":
+                return !allOf.isEmpty();
+            case "anyOf":
+                return !anyOf.isEmpty();
+            case "oneOf":
+                return !oneOf.isEmpty();
+            case "not":
+                return not != null;
+            case "title":
+                return title != null;
+            case "description":
+                return description != null;
+            case "format":
+                return format != null;
+            case "readOnly":
+                return readOnly;
+            case "writeOnly":
+                return writeOnly;
+            case "comment":
+                return comment != null;
+            case "contentEncoding":
+                return contentEncoding != null;
+            case "contentMediaType":
+                return contentMediaType != null;
+            case "examples":
+                return examples != null;
+            case "deprecated":
+                return deprecated;
+            default:
+                return false;
+        }
+    }
+
     @Override
     public Node toNode() {
         if (asNode != null) {
@@ -507,6 +604,19 @@ public final class Schema implements ToNode, ToSmithyBuilder<Schema> {
         } catch (NumberFormatException e) {
             throw new SmithyJsonSchemaException("Invalid JSON pointer number: " + e.getMessage());
         }
+    }
+
+    private boolean hasNestedSchemas() {
+        return trivial == null
+                && (items != null
+                        || additionalProperties != null
+                        || propertyNames != null
+                        || not != null
+                        || !properties.isEmpty()
+                        || !patternProperties.isEmpty()
+                        || !allOf.isEmpty()
+                        || !anyOf.isEmpty()
+                        || !oneOf.isEmpty());
     }
 
     @Override
@@ -920,6 +1030,104 @@ public final class Schema implements ToNode, ToSmithyBuilder<Schema> {
         public Builder removeExtension(String key) {
             extensions.get().remove(key);
             return this;
+        }
+
+        /**
+         * Replaces every schema nested in the schema being built, at any depth,
+         * with the result of applying the mapper to it.
+         *
+         * <p>The schemas nested in a schema are replaced before the mapper is
+         * applied to it. The schema being built is not passed to the mapper.
+         *
+         * <p>The mapper should return the given schema when it doesn't change
+         * it, so that the schemas that contain it don't need to be rebuilt.
+         *
+         * @param mapper Mapper to apply to each nested schema.
+         * @return Returns the builder.
+         */
+        public Builder applyRecursively(UnaryOperator<Schema> mapper) {
+            applyToNestedSchemas(Objects.requireNonNull(mapper));
+            return this;
+        }
+
+        /**
+         * @param mapper Mapper to apply to each nested schema.
+         * @return true if a nested schema was replaced
+         */
+        private boolean applyToNestedSchemas(UnaryOperator<Schema> mapper) {
+            boolean changed = false;
+
+            if (items != null) {
+                Schema updated = apply(items, mapper);
+                changed |= updated != items;
+                items = updated;
+            }
+            if (additionalProperties != null) {
+                Schema updated = apply(additionalProperties, mapper);
+                changed |= updated != additionalProperties;
+                additionalProperties = updated;
+            }
+            if (propertyNames != null) {
+                Schema updated = apply(propertyNames, mapper);
+                changed |= updated != propertyNames;
+                propertyNames = updated;
+            }
+            if (not != null) {
+                Schema updated = apply(not, mapper);
+                changed |= updated != not;
+                not = updated;
+            }
+
+            changed |= applyToValues(properties, mapper);
+            changed |= applyToValues(patternProperties, mapper);
+
+            changed |= applyToElements(allOf, mapper);
+            changed |= applyToElements(anyOf, mapper);
+            changed |= applyToElements(oneOf, mapper);
+
+            return changed;
+        }
+
+        private static Schema apply(Schema schema, UnaryOperator<Schema> mapper) {
+            if (schema.hasNestedSchemas()) {
+                Builder builder = schema.toBuilder();
+                if (builder.applyToNestedSchemas(mapper)) {
+                    schema = builder.build();
+                }
+            }
+            return mapper.apply(schema);
+        }
+
+        private static boolean applyToValues(BuilderRef<Map<String, Schema>> schemas, UnaryOperator<Schema> mapper) {
+            if (schemas.peek().isEmpty()) {
+                return false;
+            }
+
+            boolean changed = false;
+            for (Map.Entry<String, Schema> entry : schemas.get().entrySet()) {
+                Schema updated = apply(entry.getValue(), mapper);
+                changed |= updated != entry.getValue();
+                entry.setValue(updated);
+            }
+
+            return changed;
+        }
+
+        private static boolean applyToElements(BuilderRef<List<Schema>> schemas, UnaryOperator<Schema> mapper) {
+            if (schemas.peek().isEmpty()) {
+                return false;
+            }
+
+            boolean changed = false;
+            ListIterator<Schema> iterator = schemas.get().listIterator();
+            while (iterator.hasNext()) {
+                Schema schema = iterator.next();
+                Schema updated = apply(schema, mapper);
+                changed |= updated != schema;
+                iterator.set(updated);
+            }
+
+            return changed;
         }
 
         /**

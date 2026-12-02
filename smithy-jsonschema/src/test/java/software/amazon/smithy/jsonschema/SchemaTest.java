@@ -10,14 +10,18 @@ import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.not;
+import static org.hamcrest.Matchers.sameInstance;
 
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import software.amazon.smithy.model.node.ArrayNode;
 import software.amazon.smithy.model.node.Node;
+import software.amazon.smithy.utils.IoUtils;
 import software.amazon.smithy.utils.ListUtils;
 import software.amazon.smithy.utils.MapUtils;
 import software.amazon.smithy.utils.SetUtils;
@@ -27,6 +31,90 @@ public class SchemaTest {
      * This is a basic integration test that makes sure each disable setting
      * can be called and doesn't break the builder.
      */
+    @Test
+    public void checksIfKeywordIsSet() {
+        Schema schema = Schema.builder()
+                .type("object")
+                .enumValues(ListUtils.of("a"))
+                .uniqueItems(true)
+                .putProperty("foo", Schema.builder().build())
+                .build();
+
+        assertThat(schema.hasKeyword("type"), equalTo(true));
+        assertThat(schema.hasKeyword("enum"), equalTo(true));
+        assertThat(schema.hasKeyword("uniqueItems"), equalTo(true));
+        assertThat(schema.hasKeyword("properties"), equalTo(true));
+        assertThat(schema.hasKeyword("format"), equalTo(false));
+        assertThat(schema.hasKeyword("readOnly"), equalTo(false));
+        assertThat(schema.hasKeyword("required"), equalTo(false));
+        assertThat(schema.hasKeyword("unknown"), equalTo(false));
+    }
+
+    @Test
+    public void intEnumsSetTheEnumKeyword() {
+        assertThat(Schema.builder().intEnumValues(ListUtils.of(1)).build().hasKeyword("enum"), equalTo(true));
+    }
+
+    @Test
+    public void appliesMapperToEveryNestedSchema() {
+        Schema.Builder builder = Schema.fromNode(readNode("apply-recursively.json")).toBuilder();
+
+        Schema schema = builder
+                .applyRecursively(nested -> nested.getType().filter("string"::equals).isPresent()
+                        ? nested.toBuilder().type("number").build()
+                        : nested)
+                .build();
+
+        Node.assertEquals(schema.toNode(), readNode("apply-recursively.expected.json"));
+    }
+
+    @Test
+    public void appliesMapperToNestedSchemasBeforeTheirParents() {
+        Schema leaf = Schema.builder().type("string").build();
+        Schema parent = Schema.builder().allOf(ListUtils.of(leaf)).build();
+        List<Schema> visited = new ArrayList<>();
+        Schema.builder()
+                .putProperty("parent", parent)
+                .applyRecursively(nested -> {
+                    visited.add(nested);
+                    return nested;
+                });
+
+        // The builder's own schema isn't passed to the mapper.
+        assertThat(visited, contains(leaf, parent));
+    }
+
+    @Test
+    public void keepsSchemasThatDidNotChange() {
+        Schema unchanged = Schema.builder().putProperty("x", Schema.builder().type("string").build()).build();
+        Schema changed = Schema.builder().type("string").build();
+        Schema.Builder builder = Schema.builder()
+                .putProperty("unchanged", unchanged)
+                .putProperty("changed", changed)
+                .required(ListUtils.of("unchanged", "changed"));
+
+        Schema schema = builder
+                .applyRecursively(nested -> nested == changed ? Schema.builder().type("number").build() : nested)
+                .build();
+
+        assertThat(schema.getProperties().get("unchanged"), sameInstance(unchanged));
+        assertThat(schema.getProperties().get("changed").getType().get(), equalTo("number"));
+        assertThat(schema.getProperties().keySet(), contains("unchanged", "changed"));
+        assertThat(schema.getRequired(), contains("unchanged", "changed"));
+    }
+
+    @Test
+    public void passesBooleanSchemasToMapperWithoutRebuildingThem() {
+        Schema falseSchema = Schema.fromNode(Node.from(false));
+        Schema schema = Schema.builder()
+                .additionalProperties(falseSchema)
+                .applyRecursively(nested -> nested)
+                .build();
+
+        assertThat(schema.getAdditionalProperties().get(), sameInstance(falseSchema));
+        Node.assertEquals(schema.getAdditionalProperties().get().toNode(), Node.from(false));
+    }
+
     @Test
     public void canRemoveSettings() {
         Schema.Builder builder = Schema.builder();
@@ -231,5 +319,9 @@ public class SchemaTest {
                         Node.from("bar"),
                         Node.from(1),
                         Node.from(2)));
+    }
+
+    private Node readNode(String resource) {
+        return Node.parse(IoUtils.toUtf8String(getClass().getResourceAsStream(resource)));
     }
 }

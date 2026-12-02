@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import software.amazon.smithy.jsonschema.JsonSchemaConfig;
 import software.amazon.smithy.jsonschema.JsonSchemaMapper;
 import software.amazon.smithy.jsonschema.JsonSchemaMapperContext;
@@ -97,13 +98,26 @@ public final class OpenApiJsonSchemaMapper implements JsonSchemaMapper {
             }
         }
 
-        // Remove unsupported JSON Schema keywords.
+        // Remove unsupported JSON Schema keywords, including from nested schemas.
         if (configIsOpenApi) {
-            OpenApiConfig openApiConfig = (OpenApiConfig) config;
-            openApiConfig.getVersion().getUnsupportedKeywords().forEach(builder::disableProperty);
+            Set<String> unsupportedKeywords = ((OpenApiConfig) config).getVersion().getUnsupportedKeywords();
+            if (!unsupportedKeywords.isEmpty()) {
+                unsupportedKeywords.forEach(builder::disableProperty);
+                builder.applyRecursively(nested -> removeKeywords(nested, unsupportedKeywords));
+            }
         }
 
         return builder;
+    }
+
+    private static Schema removeKeywords(Schema schema, Set<String> keywords) {
+        if (keywords.stream().noneMatch(schema::hasKeyword)) {
+            return schema;
+        }
+
+        Schema.Builder builder = schema.toBuilder();
+        keywords.forEach(builder::disableProperty);
+        return builder.build();
     }
 
     private void handleFormatKeyword(Schema.Builder builder, OpenApiConfig config) {

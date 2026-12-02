@@ -1,0 +1,17 @@
+{
+    "type": "object",
+    "items": {"type": "number"},
+    "additionalProperties": {"type": "number"},
+    "propertyNames": {"type": "number"},
+    "not": {"type": "number"},
+    "properties": {
+        "a": {
+            "allOf": [{"type": "number"}]
+        }
+    },
+    "patternProperties": {
+        "^b": {"type": "number"}
+    },
+    "anyOf": [{"type": "number"}],
+    "oneOf": [{"type": "number"}]
+}
